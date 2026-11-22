@@ -21,7 +21,7 @@ pub struct OldMetaPool {
     /// Avoid re-entry when async-calls are in-flight
     pub contract_busy: bool,
 
-    /// no auto-staking. true while changing staking pools
+    /// Deprecated. Stored for the staking-pool interface. Distribution and user staking do not read it.
     pub staking_paused: bool,
 
     /// What should be the contract_account_balance according to our internal accounting (if there's extra, it is 30% tx-fees)
@@ -72,8 +72,9 @@ pub struct OldMetaPool {
     pub total_for_staking: u128,
 
     /// The total amount of tokens actually staked (the tokens are in the staking pools)
-    // During distribute_staking(), If !staking_paused && total_for_staking<total_actually_staked, then the difference gets staked in the pools
-    // During distribute_unstaking(), If total_actually_staked>total_for_staking, then the difference gets unstaked from the pools
+    // During distribute_staking(), if total_for_staking > total_actually_staked, the difference gets staked in the pools.
+    // staking_paused is deprecated and is not read here.
+    // During distribute_unstaking(), if total_actually_staked > total_for_staking, the difference gets unstaked from the pools
     pub total_actually_staked: u128,
 
     /// how many "shares" were minted. Every time someone "stakes" he "buys pool shares" with the staked amount
