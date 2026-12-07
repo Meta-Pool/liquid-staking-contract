@@ -181,7 +181,7 @@ impl MetaPool {
                 // same booked amount in on_staking_pool_unstake, so this subtraction cannot underflow.
                 // A restake does not follow sync_unstaked_balance. The heartbeat syncs only inside the
                 // retrieve path, and on_retrieve_from_staking_pool already uses saturating_sub.
-                self.total_unstaked_and_waiting -= amount; // contract total of all unstaked & waiting, now there's less there.
+                self.total_unstaked_and_waiting = self.total_unstaked_and_waiting.saturating_sub(amount); // (saturating: a permissionless sync_unstaked_balance racing this restake must not brick the heartbeat) contract total of all unstaked & waiting, now there's less there.
                                                            // We kept the NEAR in the contract and took from unstaked_and_waiting
                                                            // ... unstaked_and_waiting was in their way to be converted in retrieved_for_unstake_claims
                 self.consider_retrieved_for_unstake_claims(amount); // so this is a special case: the NEAR to stake was taken from total_unstaked_and_waiting,
