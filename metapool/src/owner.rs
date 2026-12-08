@@ -16,13 +16,13 @@ impl MetaPool {
     // OWNER'S METHODS and other general view-methods
 
     /// Owner's method.
-    /// Pauses pool staking.
+    /// Sets the deprecated `staking_paused` flag. This does not pause distribution or user staking.
     pub fn pause_staking(&mut self) {
         self.assert_operator_or_owner();
         assert!(!self.staking_paused, "The staking is already paused");
         self.staking_paused = true;
     }
-    /// unPauses pool staking.
+    /// Clears the deprecated `staking_paused` flag. Staking does not depend on this flag.
     pub fn un_pause_staking(&mut self) {
         self.assert_operator_or_owner();
         assert!(self.staking_paused, "The staking is not paused");
