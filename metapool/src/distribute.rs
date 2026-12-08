@@ -177,7 +177,11 @@ impl MetaPool {
                 // stake the unstaked in the pool, no-transfer
                 event = "dist.stak.nt"; //not deposited first, so staked funds came from unstaked funds already in the staking-pool
                 sp.unstaked -= amount; //we've now less unstaked in this sp
-                self.total_unstaked_and_waiting -= amount; // contract total of all unstaked & waiting, now there's less there.
+                // amount is the booked sp.unstaked (or less). total_unstaked_and_waiting was increased by that
+                // same booked amount in on_staking_pool_unstake, so this subtraction cannot underflow.
+                // A restake does not follow sync_unstaked_balance. The heartbeat syncs only inside the
+                // retrieve path, and on_retrieve_from_staking_pool already uses saturating_sub.
+                self.total_unstaked_and_waiting = self.total_unstaked_and_waiting.saturating_sub(amount); // (saturating: a permissionless sync_unstaked_balance racing this restake must not brick the heartbeat) contract total of all unstaked & waiting, now there's less there.
                                                            // We kept the NEAR in the contract and took from unstaked_and_waiting
                                                            // ... unstaked_and_waiting was in their way to be converted in retrieved_for_unstake_claims
                 self.consider_retrieved_for_unstake_claims(amount); // so this is a special case: the NEAR to stake was taken from total_unstaked_and_waiting,
@@ -598,8 +602,15 @@ impl MetaPool {
             panic!("cant not update unstaked, contract or sp is busy, another operation is in mid-flight");
         }
 
+        // The staking pool's unstaked for this account is a few yocto above what we booked, never below.
+        // unstake() credits the round-up of the shares, which is at least the amount we passed.
+        // stake() then removes the round-down, so the pool keeps the leftover yocto in unstaked.
+        // get_account_unstaked_balance returns that raw balance. Do not add the difference to
+        // total_unstaked_and_waiting here. The heartbeat calls this sync only right before retrieve,
+        // and retrieve already saturates that total. A lower report does not happen, so the
+        // negative branch is not a loss to repair.
         if real_unstaked_balance > sp.unstaked {
-            //positive difference
+            //positive difference, a few yocto from the round-up above
             let difference = real_unstaked_balance - sp.unstaked;
             log!("positive difference {}", difference);
             sp.unstaked = real_unstaked_balance;
@@ -652,6 +663,10 @@ impl MetaPool {
         sp.busy_lock = true;
 
         //query our current balance (includes staked+unstaked+staking rewards)
+        // This view cannot fail while the pool has stake shares. It reads one account and divides.
+        // It does not ping. A missing account comes back as zeros. Gas attached is BASE_GAS (25 TGas).
+        // get_account panics only when the pool's total_stake_shares is 0. Heartbeat calls
+        // distribute_rewards only when sp.staked >= 0.01 NEAR, so the pool still has shares.
         ext_staking_pool::get_account_total_balance(
             env::current_account_id(),
             //promise params
@@ -727,6 +742,14 @@ impl MetaPool {
         //total_balance informed is staking-pool.staked + staking-pool.unstaked
         new_total_balance = total_balance.0;
 
+        // The staking pool cannot lose balance, not even a yocto. Its ping asserts the pool's NEAR
+        // total never decreases, and STAKE_SHARE_PRICE_GUARANTEE_FUND pays rounding so this
+        // account's get_account_total_balance does not fall on stake or unstake.
+        // new_total_balance is therefore >= sp.staked + sp.unstaked. A lower report does not happen,
+        // so there is no loss to subtract from total_for_staking or total_actually_staked, and
+        // `new_total_balance - sp.unstaked` below cannot underflow.
+        // The promise cannot fail on this path either (see the call in distribute_rewards), so
+        // #[callback] will not panic and roll back the busy-lock clear above. Leave both as they are.
         let rewards: u128;
         if new_total_balance < sp.total_balance() {
             log!(

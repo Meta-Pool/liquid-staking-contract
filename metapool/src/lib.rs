@@ -103,7 +103,8 @@ pub struct MetaPool {
     /// Avoid re-entry when async-calls are in-flight
     pub contract_busy: bool,
 
-    /// no auto-staking. true while changing staking pools
+    /// Deprecated. Kept so the staking-pool interface method `is_staking_paused` still returns a value.
+    /// `pause_staking` only stores this bool. `distribute_staking` and the user stake and unstake paths do not read it.
     pub staking_paused: bool,
 
     /// What should be the contract_account_balance according to our internal accounting (if there's extra, it is 30% tx-fees)
@@ -154,8 +155,9 @@ pub struct MetaPool {
     pub total_for_staking: u128,
 
     /// The total amount of tokens actually staked (the tokens are in the staking pools)
-    // During distribute_staking(), If !staking_paused && total_for_staking<total_actually_staked, then the difference gets staked in the pools
-    // During distribute_unstaking(), If total_actually_staked>total_for_staking, then the difference gets unstaked from the pools
+    // During distribute_staking(), if total_for_staking > total_actually_staked, the difference gets staked in the pools.
+    // staking_paused is deprecated and is not read here.
+    // During distribute_unstaking(), if total_actually_staked > total_for_staking, the difference gets unstaked from the pools
     pub total_actually_staked: u128,
 
     /// how many "shares" were minted. Every time someone "stakes" he "buys pool shares" with the staked amount
@@ -537,7 +539,8 @@ impl MetaPool {
         panic!("no specific staking key for the div-pool");
     }
 
-    /// Returns true if the staking is paused
+    /// Staking-pool interface. Returns the deprecated `staking_paused` flag.
+    /// The flag does not pause `distribute_staking` or user stake and unstake.
     pub fn is_staking_paused(&self) -> bool {
         return self.staking_paused;
     }
