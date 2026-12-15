@@ -177,11 +177,11 @@ impl MetaPool {
                 // stake the unstaked in the pool, no-transfer
                 event = "dist.stak.nt"; //not deposited first, so staked funds came from unstaked funds already in the staking-pool
                 sp.unstaked -= amount; //we've now less unstaked in this sp
-                // amount is the booked sp.unstaked (or less). total_unstaked_and_waiting was increased by that
-                // same booked amount in on_staking_pool_unstake, so this subtraction cannot underflow.
-                // A restake does not follow sync_unstaked_balance. The heartbeat syncs only inside the
-                // retrieve path, and on_retrieve_from_staking_pool already uses saturating_sub.
-                self.total_unstaked_and_waiting -= amount; // contract total of all unstaked & waiting, now there's less there.
+                // amount is the booked sp.unstaked (or less), which sync_unstaked_balance keeps mirrored
+                // into total_unstaked_and_waiting, so this should never exceed it. Use saturating_sub
+                // anyway: this is a callback that must not panic (see the WARN above), the same way
+                // on_retrieve_from_staking_pool already does for the same field.
+                self.total_unstaked_and_waiting = self.total_unstaked_and_waiting.saturating_sub(amount); // contract total of all unstaked & waiting, now there's less there.
                                                            // We kept the NEAR in the contract and took from unstaked_and_waiting
                                                            // ... unstaked_and_waiting was in their way to be converted in retrieved_for_unstake_claims
                 self.consider_retrieved_for_unstake_claims(amount); // so this is a special case: the NEAR to stake was taken from total_unstaked_and_waiting,
@@ -605,22 +605,28 @@ impl MetaPool {
         // The staking pool's unstaked for this account is a few yocto above what we booked, never below.
         // unstake() credits the round-up of the shares, which is at least the amount we passed.
         // stake() then removes the round-down, so the pool keeps the leftover yocto in unstaked.
-        // get_account_unstaked_balance returns that raw balance. Do not add the difference to
-        // total_unstaked_and_waiting here. The heartbeat calls this sync only right before retrieve,
-        // and retrieve already saturates that total. A lower report does not happen, so the
-        // negative branch is not a loss to repair.
+        // get_account_unstaked_balance returns that raw balance.
+        //
+        // total_unstaked_and_waiting must track Σ sp.unstaked, or a later retrieve/restake on a
+        // pool whose booked unstaked this call raised can subtract more than the contract-wide
+        // total holds. That subtraction is checked (overflow-checks = true) and panics inside a
+        // callback that is only allowed to clear the busy locks, wedging contract_busy forever.
+        // So every adjustment here is mirrored into total_unstaked_and_waiting, in the same
+        // direction, saturating rather than panicking on the (believed impossible) negative side.
         if real_unstaked_balance > sp.unstaked {
             //positive difference, a few yocto from the round-up above
             let difference = real_unstaked_balance - sp.unstaked;
             log!("positive difference {}", difference);
             sp.unstaked = real_unstaked_balance;
             sp.staked = sp.staked.saturating_sub(difference); //the difference was in "our" record of "staked"
+            self.total_unstaked_and_waiting += difference;
         } else if real_unstaked_balance < sp.unstaked {
             //negative difference
             let difference = sp.unstaked - real_unstaked_balance;
             log!("negative difference {}", difference);
             sp.unstaked = real_unstaked_balance;
             sp.staked += difference; //the difference was in "our" record of "staked"
+            self.total_unstaked_and_waiting = self.total_unstaked_and_waiting.saturating_sub(difference);
         }
     }
 
