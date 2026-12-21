@@ -334,6 +334,30 @@ impl MetaPool {
         // via pub fn set_reward_fee, which imposes a cap of 10%
         // self.operator_rewards_fee_basis_points = params.operator_rewards_fee_basis_points;
 
+        // operator_rewards_fee_basis_points is deliberately kept out of this operator-or-owner
+        // callable fn (routed through the owner-only, 10%-capped set_reward_fee instead), but
+        // these two swap cuts were not given the same treatment: nothing stopped the operator
+        // alone from setting either to an arbitrarily large value, up to grabbing (or, combined
+        // with the other cuts, exceeding) the entire liquid_unstake swap fee -- starving the
+        // NSLP/treasury/developers of their intended share, or reverting every liquid_unstake
+        // call outright once the cuts sum past the fee itself (see the assert in lib.rs).
+        // Capped individually, and together with the fixed developers cut, to leave the NSLP a
+        // guaranteed share of every swap fee.
+        assert!(
+            params.operator_swap_cut_basis_points <= 1000,
+            "operator_swap_cut_basis_points must be <= 10%"
+        );
+        assert!(
+            params.treasury_swap_cut_basis_points <= 5000,
+            "treasury_swap_cut_basis_points must be <= 50%"
+        );
+        let total_swap_cut_bp = params.operator_swap_cut_basis_points as u32
+            + params.treasury_swap_cut_basis_points as u32
+            + DEVELOPERS_SWAP_CUT_BASIS_POINTS as u32;
+        assert!(
+            total_swap_cut_bp <= 10_000,
+            "operator + treasury + developers swap cut must not exceed 100%"
+        );
         self.operator_swap_cut_basis_points = params.operator_swap_cut_basis_points;
         self.treasury_swap_cut_basis_points = params.treasury_swap_cut_basis_points;
 
