@@ -652,33 +652,53 @@ impl MetaPool {
         };
 
         if unused_amount > 0 {
-            let mut receiver_acc = self.accounts.get(&receiver_id).unwrap_or_default(); // avoid panics
-            let receiver_balance = receiver_acc.stake_shares;
-            if receiver_balance > 0 {
-                let refund_amount = std::cmp::min(receiver_balance, unused_amount);
-                let near_amount = self.amount_from_stake_shares(refund_amount); //amount is in stNEAR(aka shares), let's compute how many nears that is
-                receiver_acc.sub_stake_shares(refund_amount, near_amount);
-                self.internal_update_account(&receiver_id, &receiver_acc);
+            // `storage_unregister` and `ft_transfer_call` are separate receipts, so a sender
+            // whose balance this transfer brought to zero can unregister (and get their
+            // storage deposit refunded) in the window before this very callback runs. If we
+            // `unwrap_or_default()` below regardless, we would silently re-create their
+            // account here and credit it with the refunded stNEAR -- a brand-new registered
+            // account with real token balance that never had its storage cost collected
+            // (the same kind of bypass fixed in storage_deposit/storage_unregister
+            // elsewhere). Refunding only when the sender is still a registered account closes
+            // that path: if they chose to unregister mid-flight, the unused tokens stay with
+            // the receiver (who did, after all, receive them in this same transfer) instead
+            // of minting the sender a free registration.
+            if self.accounts.get(&sender_id).is_some() {
+                let mut receiver_acc = self.accounts.get(&receiver_id).unwrap_or_default(); // avoid panics
+                let receiver_balance = receiver_acc.stake_shares;
+                if receiver_balance > 0 {
+                    let refund_amount = std::cmp::min(receiver_balance, unused_amount);
+                    let near_amount = self.amount_from_stake_shares(refund_amount); //amount is in stNEAR(aka shares), let's compute how many nears that is
+                    receiver_acc.sub_stake_shares(refund_amount, near_amount);
+                    self.internal_update_account(&receiver_id, &receiver_acc);
 
-                let mut sender_acc = self.accounts.get(&sender_id).unwrap_or_default(); // avoid panics
-                sender_acc.add_stake_shares(refund_amount, near_amount);
-                self.internal_update_account(&sender_id, &sender_acc);
+                    let mut sender_acc = self.accounts.get(&sender_id).unwrap_or_default(); // avoid panics
+                    sender_acc.add_stake_shares(refund_amount, near_amount);
+                    self.internal_update_account(&sender_id, &sender_acc);
 
-                events::FtTransfer {
-                    old_owner_id: &sender_id,
-                    new_owner_id: &receiver_id,
-                    amount: amount.into(),
-                    memo: Some("refund")
+                    events::FtTransfer {
+                        old_owner_id: &sender_id,
+                        new_owner_id: &receiver_id,
+                        amount: amount.into(),
+                        memo: Some("refund")
+                    }
+                    .emit();
+
+                    log!(
+                        "Refund {} from {} to {}",
+                        refund_amount,
+                        receiver_id,
+                        sender_id
+                    );
+                    return (amount - refund_amount, 0);
                 }
-                .emit();
-            
+            } else {
                 log!(
-                    "Refund {} from {} to {}",
-                    refund_amount,
-                    receiver_id,
-                    sender_id
+                    "{} unregistered before the refund could be processed; the unused {} stays with {}",
+                    sender_id,
+                    unused_amount,
+                    receiver_id
                 );
-                return (amount - refund_amount, 0);
             }
         }
         (amount, 0)
