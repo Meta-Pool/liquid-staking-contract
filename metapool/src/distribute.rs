@@ -646,7 +646,24 @@ impl MetaPool {
 
         let epoch_height = env::epoch_height();
 
-        if sp.staked == 0 && sp.unstaked <= YOCTO_DUST {
+        // distribute_rewards is deliberately permissionless (see the comment above), so this
+        // guard cannot assume the caller follows the heartbeat's own convention of only
+        // calling it when sp.staked >= 0.01 NEAR. A pool where we have fully unstaked
+        // (sp.staked == 0) but still have a pending sp.unstaked balance used to fall through
+        // this guard whenever sp.unstaked > YOCTO_DUST, straight into querying the external
+        // pool's get_account_total_balance(): a view whose comment below notes it "panics
+        // only when the pool's total_stake_shares is 0" -- which is exactly the state an
+        // external pool can be in once our own stake there has gone to zero, if we were its
+        // last or only depositor. That panic happens inside the #[callback] argument
+        // decoding, before on_get_sp_total_balance's body runs, so the busy-lock-clearing
+        // lines there are never reached and the whole contract stays stuck "busy" for every
+        // user, repeatably, since anyone can trigger it again right after the operator clears
+        // the locks. Checking sp.staked alone, with no AND, closes this: once we hold no
+        // stake at a pool there is nothing left for this fn to query there (the leftover
+        // unstaked balance is independently covered by sync_unstaked_balance /
+        // on_get_sp_unstaked_balance below, which never locks the contract in the first
+        // place and uses get_account_unstaked_balance instead of the share-based view).
+        if sp.staked == 0 {
             return;
         }
 
