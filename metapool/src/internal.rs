@@ -192,14 +192,6 @@ impl MetaPool {
             shares_from_requested
         };
         self.internal_unstake_shares(account_id, &mut acc, stake_shares_to_burn);
-
-        events::FtBurn {
-            owner_id: &account_id,
-            amount: stake_shares_to_burn.into(),
-            memo: None
-        }
-        .emit();
-
     }
 
     pub(crate) fn internal_unstake_shares(
@@ -225,6 +217,14 @@ impl MetaPool {
 
         //--SAVE ACCOUNT--
         self.internal_update_account(&account_id, acc);
+
+        // emitted here so unstake, unstake_all and unstake_from_lockup_shares all report the burn
+        events::FtBurn {
+            owner_id: &account_id,
+            amount: stake_shares_to_burn.into(),
+            memo: None
+        }
+        .emit();
 
         event!(
             r#"{{"event":"D-UNSTK","account_id":"{}","amount":"{}","shares":"{}"}}"#,
