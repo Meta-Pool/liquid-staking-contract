@@ -93,3 +93,21 @@ fn a_reasonable_swap_cut_change_within_caps_still_works() {
     assert_eq!(mp.operator_swap_cut_basis_points, 500);
     assert_eq!(mp.treasury_swap_cut_basis_points, 3000);
 }
+
+#[test]
+#[should_panic(expected = "nslp_max_discount_basis_points must be <= 10%")]
+fn operator_cannot_set_the_swap_fee_above_10_percent() {
+    let mut mp = setup();
+    let mut params = base_params(&mp);
+    params.nslp_max_discount_basis_points = 9_999;
+    mp.set_contract_params(params);
+}
+
+#[test]
+#[should_panic(expected = "nslp_min_discount_basis_points must be > 0")]
+fn the_minimum_swap_fee_cannot_be_zero() {
+    let mut mp = setup();
+    let mut params = base_params(&mp);
+    params.nslp_min_discount_basis_points = 0;
+    mp.set_contract_params(params);
+}

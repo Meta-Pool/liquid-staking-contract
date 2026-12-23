@@ -321,6 +321,17 @@ impl MetaPool {
     pub fn set_contract_params(&mut self, params: ContractParamsJSON) {
         self.assert_operator_or_owner();
         assert!(params.nslp_max_discount_basis_points > params.nslp_min_discount_basis_points);
+        // The fee itself needs limits too. With no maximum, the operator could take almost all of
+        // every liquid_unstake. With a minimum of 0, a swap at the minimum fee has a fee of 0 and
+        // the assert in the liquid_unstake fee split always fails.
+        assert!(
+            params.nslp_max_discount_basis_points <= 1000,
+            "nslp_max_discount_basis_points must be <= 10%"
+        );
+        assert!(
+            params.nslp_min_discount_basis_points > 0,
+            "nslp_min_discount_basis_points must be > 0"
+        );
 
         self.nslp_liquidity_target = params.nslp_liquidity_target.0;
         self.nslp_max_discount_basis_points = params.nslp_max_discount_basis_points;
