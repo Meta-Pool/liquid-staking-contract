@@ -1,3 +1,4 @@
+use crate::empty_nep_145::STORAGE_COST_YOCTOS;
 use crate::*;
 use near_sdk::{log, near_bindgen, Promise};
 
@@ -508,15 +509,23 @@ impl MetaPool {
     }
 
     //-- check If extra balance has accumulated (30% of tx fees by near-protocol)
+    // The NEAR that pays for storage is not extra. Storage deposits are not part of
+    // contract_account_balance, and they have to be returned when an account unregisters.
     pub fn extra_balance_accumulated(&self) -> U128String {
+        let storage_cost = env::storage_usage() as u128 * env::storage_byte_cost();
+        let storage_deposits = self.accounts.len() as u128 * STORAGE_COST_YOCTOS;
         return env::account_balance()
             .saturating_sub(self.contract_account_balance)
+            .saturating_sub(std::cmp::max(storage_cost, storage_deposits))
             .into();
     }
 
     //-- If extra balance has accumulated (30% of tx fees by near-protocol)
     // transfer to self.operator_account_id
     pub fn transfer_extra_balance_accumulated(&mut self) -> U128String {
+        // While funds are being retrieved from a pool, the NEAR can be here before the callback adds
+        // it to contract_account_balance. It would look like extra balance.
+        self.assert_not_busy();
         let extra_balance = self.extra_balance_accumulated().0;
         if extra_balance >= ONE_NEAR {
             //only if there's more than one near, and left 10 cents (consider transfer fees)
