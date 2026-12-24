@@ -57,6 +57,9 @@ impl MetaPool {
     ///remove staking pool from list *if it's empty*
     pub fn remove_staking_pool(&mut self, inx: u16) {
         self.assert_operator_or_owner();
+        // Callbacks find their pool by index, and removing one shifts the index of all the pools
+        // after it. With a call in flight, its result would be written to the wrong pool.
+        self.assert_not_busy();
 
         let sp = &self.staking_pools[inx as usize];
         if !sp.is_empty() {
