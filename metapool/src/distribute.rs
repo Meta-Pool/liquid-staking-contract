@@ -352,6 +352,16 @@ impl MetaPool {
         if self.epoch_unstake_orders <= 10 * TGAS as u128 {
             return false;
         }
+        // Every unstake puts the selected pool in a 4-epoch wait, whatever the amount is. If anyone
+        // could do that with a dust order, they could block the pools with most extra stake one
+        // by one. Small orders wait for more orders, or for the operator.
+        if self.epoch_unstake_orders < MIN_STAKE_UNSTAKE_AMOUNT_MOVEMENT
+            && env::predecessor_account_id() != self.operator_account_id
+            && env::predecessor_account_id() != self.owner_account_id
+        {
+            log!("epoch_unstake_orders too low {}, only the operator can distribute it", self.epoch_unstake_orders);
+            return false;
+        }
 
         let mut unstake_from_orders = self.epoch_unstake_orders;
         let mut unstake_from_rebalance = 0;
@@ -364,6 +374,14 @@ impl MetaPool {
             gspru.sp_inx,
             gspru.extra
         );
+
+        // extra == 0 means no pool can be unstaked now: the ones with too much stake are busy or
+        // already waiting. In that case sp_inx is just the default 0, not a selected pool.
+        // Unstaking from it panics if pool 0 has no stake, and restarts the wait of everything
+        // already unstaked there if it has. Keep the orders until a pool is available.
+        if gspru.extra == 0 {
+            return false;
+        }
 
         if gspru.extra > 0 {
             if gspru.extra <= self.epoch_unstake_orders {
