@@ -215,8 +215,12 @@ impl MetaPool {
         acc.sub_stake_shares(stake_shares_to_burn, amount_to_unstake);
         //the amount is now "unstaked", i.e. the user has a claim to this amount, 4-8 epochs form now
         acc.unstaked += amount_to_unstake;
-        acc.unstaked_requested_unlock_epoch =
-            env::epoch_height() + self.internal_compute_current_unstaking_delay(amount_to_unstake); //when the unstake will be available
+        // A later (smaller) unstake must never bring forward the unlock epoch of amounts that
+        // are already queued: the unlock epoch can only be extended, never shortened.
+        acc.unstaked_requested_unlock_epoch = std::cmp::max(
+            acc.unstaked_requested_unlock_epoch,
+            env::epoch_height() + self.internal_compute_current_unstaking_delay(amount_to_unstake),
+        ); //when the unstake will be available
                                                                                                     //--contract totals
         self.epoch_unstake_orders += amount_to_unstake;
         self.total_unstake_claims += amount_to_unstake;
@@ -651,7 +655,11 @@ impl MetaPool {
             PromiseResult::Failed => amount,
         };
 
-        if unused_amount > 0 {
+        // NEP-141: if the sender unregistered while ft_transfer_call was in flight, do NOT
+        // re-create the account (it would get a record without paying the storage deposit, and
+        // storage_unregister would refund STORAGE_COST_YOCTOS again). The tokens stay with the
+        // receiver, nothing is refunded.
+        if unused_amount > 0 && self.accounts.get(&sender_id).is_some() {
             let mut receiver_acc = self.accounts.get(&receiver_id).unwrap_or_default(); // avoid panics
             let receiver_balance = receiver_acc.stake_shares;
             if receiver_balance > 0 {
@@ -660,14 +668,15 @@ impl MetaPool {
                 receiver_acc.sub_stake_shares(refund_amount, near_amount);
                 self.internal_update_account(&receiver_id, &receiver_acc);
 
-                let mut sender_acc = self.accounts.get(&sender_id).unwrap_or_default(); // avoid panics
+                let mut sender_acc = self.accounts.get(&sender_id).expect("sender checked above");
                 sender_acc.add_stake_shares(refund_amount, near_amount);
                 self.internal_update_account(&sender_id, &sender_acc);
 
+                // the refund moves refund_amount from the receiver back to the sender
                 events::FtTransfer {
-                    old_owner_id: &sender_id,
-                    new_owner_id: &receiver_id,
-                    amount: amount.into(),
+                    old_owner_id: &receiver_id,
+                    new_owner_id: &sender_id,
+                    amount: refund_amount.into(),
                     memo: Some("refund")
                 }
                 .emit();
