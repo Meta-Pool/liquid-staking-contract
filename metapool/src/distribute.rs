@@ -650,7 +650,12 @@ impl MetaPool {
             return;
         }
 
-        if sp.last_asked_rewards_epoch_height == epoch_height {
+        // Once per epoch per pool, or anyone could keep the contract busy by calling this in a loop.
+        // The operator can ask again: anyone can call this before the pool is pinged, which books
+        // zero rewards and used to block the real rewards until the next epoch.
+        let is_operator = env::predecessor_account_id() == self.operator_account_id
+            || env::predecessor_account_id() == self.owner_account_id;
+        if sp.last_asked_rewards_epoch_height == epoch_height && !is_operator {
             return;
         }
 
